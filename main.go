@@ -315,15 +315,19 @@ func persistData() {
 			continue
 		}
 		keyType, err := RedisClient.Type(ctx, timeStamp).Result()
-		if err != nil || keyType != "zset" {
-			log.Printf("%v", string(err.Error()))
-			log.Printf("%v", keyType)
+		if err != nil {
+			log.Printf("Error getting key type for %s: %v", timeStamp, err)
+			continue
+		}
+		if keyType != "zset" {
 			continue
 		}
 
 		data, err := RedisClient.ZRevRange(ctx, timeStamp, 0, 2).Result()
 		if err != nil {
-			return
+			log.Printf("Redis ZRevRange failed for %s: %v", timeStamp, err)
+			continue
+
 		}
 
 		first, second, third := sql.NullString{
@@ -365,7 +369,7 @@ func persistData() {
 		})
 
 		if err != nil {
-			log.Printf("DB insert failed %v", string(err.Error()))
+			log.Printf("DB insert failed for %s: %v", timeStamp, err)
 			continue
 		}
 
