@@ -287,6 +287,7 @@ func initRedis() {
 
 	opt.TLSConfig = &tls.Config{
 		MinVersion: tls.VersionTLS12,
+		InsecureSkipVerify: true,
 	}
 
 	RedisClient = redis.NewClient(opt)
@@ -294,7 +295,7 @@ func initRedis() {
 	_, err = RedisClient.Ping(context.Background()).Result()
 
 	if err != nil {
-		log.Fatal("Error connecting to redis")
+		log.Fatal("Error connecting to redis", err)
 	}
 }
 
