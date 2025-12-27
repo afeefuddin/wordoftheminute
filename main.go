@@ -272,7 +272,7 @@ func initDb() {
 }
 
 func initRedis() {
-	host := os.Getenv("REDIS_HOST")
+	host := os.Getenv("REDIS_URL")
 	if host == "" {
 		log.Fatal("Redis host url not found")
 	}
