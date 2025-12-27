@@ -12,6 +12,7 @@ import (
 	"os"
 	"sync"
 	"time"
+	"crypto/tls"
 
 	"github.com/TwiN/go-away"
 	"github.com/afeefuddin/wordoftheminute/internal/database"
@@ -282,6 +283,10 @@ func initRedis() {
 	opt, err := redis.ParseURL(host)
 	if err != nil {
 		log.Fatal("Error parsing the url")
+	}
+
+	opt.TLSConfig = &tls.Config{
+		MinVersion: tls.VersionTLS12,
 	}
 
 	RedisClient = redis.NewClient(opt)
