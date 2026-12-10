@@ -1,11 +1,5 @@
-import {
-  Accessor,
-  createContext,
-  createSignal,
-  JSX,
-  onCleanup,
-  useContext,
-} from "solid-js";
+import { createContext, JSX, onCleanup, useContext } from "solid-js";
+import { createStore, reconcile } from "solid-js/store";
 
 export interface DataEntry {
   key: string;
@@ -41,13 +35,20 @@ const parseCounts = (data: string) => {
 };
 
 const DataEntryContext = createContext<{
-  dataEntries: Accessor<DataEntry[]>;
+  dataEntries: () => DataEntry[];
   applyServerMessage: (raw: string) => void;
   addOptimistic: (word: string) => void;
 }>();
 
 export const DataEntryProvider = (props: { children: JSX.Element }) => {
-  const [dataEntries, setDataEntries] = createSignal<DataEntry[]>([]);
+  // Rows are kept in a store and reconciled by key so each word keeps the same
+  // object across updates. <For>/<TransitionGroup> track rows by identity; a
+  // fresh object per update would play an exit + enter animation, showing the
+  // word twice.
+  const [entries, setEntries] = createStore<DataEntry[]>([]);
+  const dataEntries = () => entries;
+  const setDataEntries = (next: DataEntry[]) =>
+    setEntries(reconcile(next, { key: "key" }));
   // Words we've shown locally but the server hasn't confirmed yet.
   const pending = new Map<string, ReturnType<typeof setTimeout>>();
 
