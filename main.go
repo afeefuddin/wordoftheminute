@@ -30,15 +30,25 @@ type webSocketServer struct {
 	*sync.RWMutex
 	connections      map[*websocket.Conn]bool
 	connectionsCount int
+	joinCh           chan joinRequest
+}
+
+type joinRequest struct {
+	conn *websocket.Conn
+	done chan struct{}
 }
 
 var (
 	RedisClient *redis.Client
 	ctx         = context.Background()
 	mbMap       *utils.MessageBatchMap
-	broadCastCh chan string
+	resetCh     chan struct{}
 	DbClient    *database.Queries
 )
+
+// Messages starting with this prefix replace the client's list instead of
+// being added to it.
+const snapshotPrefix = "="
 
 func (ws *webSocketServer) connect(conn *websocket.Conn) {
 	ws.Lock()
@@ -189,16 +199,45 @@ func writeToRedis(clientId, word string) {
 	// sorted set
 	RedisClient.ZIncrBy(ctx, curMin, 1, word)
 
-	mbMap.Write(string(word), utils.NextSecond())
+	mbMap.Write(string(word), utils.ThisSecond())
 }
 
-func (ws *webSocketServer) broadCastEverySecond() {
-	for data := range broadCastCh {
-		ws.RWMutex.RLock()
-		for conn := range ws.connections {
-			conn.WriteJSON(data)
+func (ws *webSocketServer) broadcast(data string) {
+	ws.RWMutex.RLock()
+	defer ws.RWMutex.RUnlock()
+	for conn := range ws.connections {
+		conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		conn.WriteJSON(data)
+	}
+}
+
+// run is the only goroutine that writes to websocket connections. It keeps
+// the tally of everything broadcast this minute, so a joining client's
+// snapshot lines up exactly with the deltas that follow it: nothing is
+// counted twice or missed, even across reconnects.
+func (ws *webSocketServer) run(tally map[string]int) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case req := <-ws.joinCh:
+			req.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+			req.conn.WriteJSON(snapshotPrefix + utils.FormatCounts(tally))
+			ws.connect(req.conn)
+			close(req.done)
+		case <-resetCh:
+			tally = map[string]int{}
+			ws.broadcast("##")
+		case <-ticker.C:
+			delta := mbMap.Flush()
+			if len(delta) == 0 {
+				continue
+			}
+			for word, count := range delta {
+				tally[word] += count
+			}
+			ws.broadcast(utils.FormatCounts(delta))
 		}
-		ws.RWMutex.RUnlock()
 	}
 }
 
@@ -233,9 +272,11 @@ func (ws *webSocketServer) webSocketHandler(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	ws.connect(conn)
-	log.Println(listMessages())
-	conn.WriteJSON(listMessages())
+	// Wait until the snapshot is sent and the connection is registered, so
+	// the deferred removal below can't run before it.
+	join := joinRequest{conn: conn, done: make(chan struct{})}
+	ws.joinCh <- join
+	<-join.done
 
 	defer func() {
 		ws.Lock()
@@ -300,7 +341,7 @@ func initRedis() {
 }
 
 func persistData() {
-	broadCastCh <- "##"
+	resetCh <- struct{}{}
 	curr := utils.ThisMinute()
 	log.Println("Running the job")
 
@@ -401,6 +442,7 @@ func main() {
 		RWMutex:          &sync.RWMutex{},
 		connections:      make(map[*websocket.Conn]bool),
 		connectionsCount: 0,
+		joinCh:           make(chan joinRequest),
 	}
 
 	if port == "" {
@@ -410,17 +452,9 @@ func main() {
 	initDb()
 	initRedis()
 
-	broadCastCh = make(chan string)
+	resetCh = make(chan struct{})
+	go wsServer.run(currentTally())
 	scheduleJobs()
-	go wsServer.broadCastEverySecond()
-	go func() {
-		for {
-			// Send a string to the channel every second
-			broadCastCh <- fmt.Sprint(mbMap.Read(utils.ThisSecond()))
-			time.Sleep(1 * time.Second)
-			log.Println("done")
-		}
-	}()
 
 	router := chi.NewRouter()
 

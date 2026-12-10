@@ -2,27 +2,22 @@ package main
 
 import (
 	"context"
-	"fmt"
-	"strings"
 
 	"github.com/afeefuddin/wordoftheminute/utils"
 )
 
-func listMessages() string {
-	curMin := utils.ThisMinute()
-	data, err := RedisClient.ZRevRangeWithScores(context.Background(), curMin, 0, -1).Result()
-
+// currentTally reads this minute's word counts from Redis. Used once at
+// startup to seed the broadcaster after a restart.
+func currentTally() map[string]int {
+	tally := map[string]int{}
+	data, err := RedisClient.ZRangeWithScores(context.Background(), utils.ThisMinute(), 0, -1).Result()
 	if err != nil {
-		return ""
+		return tally
 	}
-
-	op := []string{}
-
 	for _, member := range data {
-
-		op = append(op, fmt.Sprintf("%v#%v", member.Member, member.Score))
+		if word, ok := member.Member.(string); ok {
+			tally[word] = int(member.Score)
+		}
 	}
-
-	return strings.Join(op, ",")
-
+	return tally
 }

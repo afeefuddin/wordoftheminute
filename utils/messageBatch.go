@@ -61,6 +61,30 @@ func (mp *MessageBatchMap) Read(timestamp int64) string {
 	return batch.String()
 }
 
+// Flush returns every buffered word count, merged across all timestamps, and
+// clears the buffer so each write is broadcast exactly once.
+func (mp *MessageBatchMap) Flush() map[string]int {
+	mp.mu.Lock()
+	batches := mp.value
+	mp.value = make(map[int64]*MessageBatch)
+	mp.mu.Unlock()
+
+	merged := &MessageBatch{data: make(map[string]int)}
+	for _, batch := range batches {
+		batch.mu.RLock()
+		for word, count := range batch.data {
+			merged.data[word] += count
+		}
+		batch.mu.RUnlock()
+	}
+	return merged.data
+}
+
+// FormatCounts encodes word counts in the wire format "word#count,word#count".
+func FormatCounts(counts map[string]int) string {
+	return (&MessageBatch{data: counts}).String()
+}
+
 // String generates a comma-separated string of words and their counts from MessageBatch
 func (mb *MessageBatch) String() string {
 	var parts []string
